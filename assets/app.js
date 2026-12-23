@@ -391,6 +391,7 @@
       '<button data-ics="' + esc(o.id) + '"><span>📅</span>Calendar</button></div>' +
       (o.allergies ? '<div class="allergy">⚠️ Allergies / dietary: ' + esc(o.allergies) + '</div>' : '') +
       (PR.isBulk(o) ? bulkCardHTML(o) : '') +
+      combinedItemsHTML(o) +
       confirmCardHTML(o) +
       '<div class="card"><h4 class="mt0">Status</h4><div class="status-picker">' + STATUSES.map(function (s) { return '<button class="' + statusClass(s) + (o.status === s ? ' on' : '') + '" data-status="' + esc(s) + '">' + esc(s) + '</button>'; }).join('') + '</div></div>' +
       '<div class="card"><h3>📷 Photos' + (nPhotos(o) ? ' <span class="count">' + nPhotos(o) + '</span>' : '') + '</h3>' +
@@ -959,6 +960,44 @@
     return { add: function () { list.push({ days: 1, time: '09:00' }); draw(); if (onChange) onChange(list); } };
   }
 
+  // ---------- v13: multi-item orders ("Save & add another item") ----------
+  function itemShort(o) {
+    var t = PR.typeOf(o), base = t === 'cake' ? 'Cake' : PR.TYPES[t].label;
+    var extra = t === 'cake' ? String(o.size || '').trim() : PR.qtyText(o);
+    return base + (extra ? ' – ' + extra : '');
+  }
+  function addBannerHTML(d) {
+    var items = (d._savedItems || []).filter(Boolean);
+    return '<div class="add-banner" data-add-banner>➕ <b>Adding another item for ' + esc(d.name || 'this customer') + '</b>' +
+      (items.length ? '<br><span>Already on this order: ' + esc(items.join(', ')) + ' ✓</span>' : '') +
+      '<br><span class="small">Pick what this item is (Cake, Cupcakes or Oatmeal cream pies), fill it in, then Save.</span></div>';
+  }
+  /** Open a fresh New order form pre-filled with this customer's details, defaulting to a different product type. */
+  function startNextItem(rec) {
+    var grp = confirmGroup(rec);
+    var used = grp.map(function (x) { return PR.typeOf(x); });
+    var next = PR.ORDER.filter(function (k) { return used.indexOf(k) < 0; })[0] || PR.ORDER[(PR.ORDER.indexOf(PR.typeOf(rec)) + 1) % PR.ORDER.length];
+    pendingDraft = { _addFor: rec.id, _savedItems: grp.map(itemShort), productType: next, name: rec.name || '', phone: rec.phone || '', email: rec.email || '',
+      fulfillment: rec.fulfillment || 'pickup', address: rec.address || '', dueDate: rec.dueDate || '', dueTime: rec.dueTime || '', status: rec.status === 'Confirmed' ? 'Confirmed' : 'Inquiry' };
+    toast(itemShort(rec) + ' saved ✓ – now add the next item', 3000);
+    if (location.hash === '#/new') { pendingDraft && renderForm(pendingDraft, false); pendingDraft = null; $('#page-form').scrollTop = 0; }
+    else location.hash = '#/new';
+  }
+  function combinedItemsHTML(o) {
+    if (PR.isBulk(o)) return '';
+    var g = confirmGroup(o);
+    var addBtn = combinable(o) || g.length > 1 ? '<button type="button" class="btn secondary block add-another-btn" data-add-item="' + esc(o.id) + '">＋ Add another item</button>' : '';
+    if (g.length < 2) return addBtn ? '<div class="card combined-card single">' + addBtn + '<p class="muted small center">Ordering more for ' + esc(String(o.name || 'this customer').trim()) + '? Add cupcakes, oatmeal cream pies or another cake – they go together in one confirmation.</p></div>' : '';
+    var total = 0, priced = 0;
+    var rows = g.map(function (x) {
+      var p = x.price !== '' && x.price != null && !isNaN(x.price) ? +x.price : null; if (p !== null) { total += p; priced++; }
+      return '<a class="ci-row' + (x.id === o.id ? ' current' : '') + '" href="#/order/' + esc(x.id) + '"><span class="ci-emoji">' + PR.info(x).emoji + '</span><span class="ci-main"><b>' + esc(itemShort(x)) + '</b>' +
+        '<small>' + esc([PR.cardDesc(x), x.dueDate ? fmtDate(x.dueDate) : ''].filter(Boolean).join(' · ')) + '</small></span><span class="ci-price">' + (p !== null ? money(p) : '') + '</span><span class="ci-go">›</span></a>';
+    }).join('');
+    return '<div class="card combined-card" data-combined-items><h3>🧾 ' + esc(String(o.name || '').trim()) + '’s order <span class="count">' + g.length + ' items</span></h3><div class="ci-list">' + rows + '</div>' +
+      (priced ? '<div class="balance-box"><span>Combined total' + (priced < g.length ? ' (some items have no price yet)' : '') + '</span><span>' + money(total) + '</span></div>' : '') + addBtn + '</div>';
+  }
+
   function renderForm(existing, fromVoice) {
     var page = $('#page-form'), form = $('#orderForm');
     var isEdit = !!(existing && existing.id);
@@ -974,6 +1013,7 @@
     if (fromVoice) Object.keys(existing).forEach(function (k) { if (existing[k] !== '' && existing[k] != null && k !== 'warnings' && k !== 'transcript') voiceKeys[k] = 1; });
     $('#formTitle').textContent = isEdit ? 'Edit order' : 'New order';
     var html = '';
+    if (!isEdit && existing && existing._addFor) html += addBannerHTML(existing);
     if (fromVoice) {
       html += '<div class="voice-card"><b>🎤 Filled in from what you said</b> – check the <mark>highlighted</mark> fields, then Save.<p>“' + esc(existing.transcript) + '”</p>' +
         (existing.warnings && existing.warnings.length ? '<ul>' + existing.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
@@ -990,7 +1030,11 @@
       '<div class="photo-status muted small" id="photoStatus" hidden></div><div class="photo-list" id="formPhotos"></div></div>';
     html += '<div class="form-section"><h3>🔔 Reminders</h3><div class="reminders" id="formReminders"></div><button type="button" class="btn secondary small-btn" id="addReminder">＋ Add reminder</button></div>';
     html += '<button type="submit" class="btn block big">💾 Save order</button>';
+    html += '<button type="button" class="btn secondary block big add-another-save" id="saveAddAnother">＋ Save &amp; add another item</button>' +
+      '<p class="muted small center add-another-hint" id="addAnotherHint">Saves this item, then starts the next item for the same customer (same name, phone and pickup).</p>';
     form.innerHTML = html;
+    var picker = form.querySelector('.type-picker');
+    if (picker) picker.insertAdjacentHTML('afterend', '<p class="type-switch-note" id="typeSwitchNote" hidden>These tabs switch <b>this item\'s</b> type. To include both, tap <b>“＋ Save &amp; add another item”</b> below.</p>');
 
     // photos: list of {id, caption}; blobs live in IndexedDB. Removed ones are deleted from storage on save;
     // photos added but never saved are cleaned up at next start (orphan sweep).
@@ -1078,8 +1122,10 @@
       if (op) { e.preventDefault(); PH.open(photos, +op.dataset.phOpen, viewerOpts(name0())); }
     };
     function name0() { return form.elements.name.value.trim(); }
+    var addAnother = false;
     function save(e) {
       if (e) e.preventDefault();
+      var alsoNext = addAnother; addAnother = false;
       var fd = form.elements, name = fd.name.value.trim(), due = fd.dueDate.value;
       if (!name) { toast('Please add the customer’s name'); fd.name.focus(); return; }
       if (!due) { toast('Please pick the due date'); fd.dueDate.focus(); return; }
@@ -1110,10 +1156,28 @@
       persist().then(function () { toast(isEdit ? 'Order updated ✓' : (rec.productType === 'cake' ? 'Cake order' : PR.TYPES[rec.productType].label + ' order') + ' saved ' + PR.TYPES[rec.productType].emoji); })
         .catch(function () { toast('Could not save – phone storage may be full.', 5000); });
       if (fromVoice) $('#transcript').value = '';
+      if (alsoNext && !rec.bulk) { startNextItem(rec); return; }
       location.replace('#/order/' + rec.id);
     }
     form.onsubmit = save;
     $('#saveTop').onclick = save;
+    $('#saveAddAnother').onclick = function () { addAnother = true; save(); };
+    function syncAddBtn() { var b = curBulk(); $('#saveAddAnother').hidden = b; $('#addAnotherHint').hidden = b; }
+    // type-tab helper: remember which types had details typed, so switching tabs explains that tabs don't add items
+    var typedTypes = {};
+    var PRODUCT_KEYS = ['occasion', 'size', 'servings', 'tiers', 'flavor', 'filling', 'frosting', 'design', 'message', 'qty', 'liners', 'packaging'];
+    function noteTyped() {
+      var t = curType(), any = PRODUCT_KEYS.some(function (k) { var el = form.elements[k]; if (!el || el.dataset.touched !== t) return false; var v = String(el.value || '').trim(); return v !== '' && !(k === 'tiers' && v === '1'); });
+      if (isEdit && PR.typeOf(o) === t) any = true;
+      if (any) typedTypes[t] = 1;
+      var note = $('#typeSwitchNote'); if (!note) return;
+      var other = Object.keys(typedTypes).some(function (k) { return k !== t; });
+      note.hidden = !other || curBulk();
+    }
+    form.addEventListener('change', function (e) { if (e.target.name === 'productType' || e.target.name === 'bulk') { noteTyped(); syncAddBtn(); } });
+    function markTouched(e) { if (e.target && e.target.dataset) e.target.dataset.touched = curType(); noteTyped(); }
+    form.addEventListener('input', markTouched); form.addEventListener('change', markTouched);
+    syncAddBtn();
     return page;
   }
 
@@ -1562,6 +1626,7 @@
         mp.status = 'Paid'; mp.updatedAt = Date.now(); persist(); Push.markDirty(mp.id); refreshInvoices(mp);
         var y3 = $('#page-detail').scrollTop; renderDetail(mp.id); $('#page-detail').scrollTop = y3; toast('Marked paid ✓' + (Invoice.has(mp.id, '') ? ' – invoice updated' : '')); return;
       }
+      if ((el = t.closest('[data-add-item]'))) { var ai = getOrder(el.dataset.addItem); if (ai) startNextItem(ai); return; }
       if ((el = t.closest('[data-confirm-send]'))) {
         // the link itself opens Messages with the summary filled in; we just note when it was sent
         var cs = getOrder(el.dataset.confirmSend); if (!cs) return;
@@ -1739,9 +1804,16 @@
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController || reloading) { hadController = true; return; }
       if (!document.body.classList.contains('page-open')) { reloading = true; location.reload(); }
-      else toast('Cake Book was updated – it will refresh next time you open it.', 5000);
+      else showUpdateBanner();
     });
     navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.url) location.hash = e.data.url; });
+  }
+  function showUpdateBanner() {
+    if ($('#updateBanner')) return;
+    var b = document.createElement('div'); b.id = 'updateBanner'; b.className = 'update-banner';
+    b.innerHTML = '<span>✨ Cake Book was updated</span><button type="button" class="btn small-btn">Refresh</button>';
+    b.querySelector('button').onclick = function () { location.reload(); };
+    document.body.appendChild(b);
   }
   window.CakeApp = { invoiceText: invoiceText, buildInvoice: buildInvoice, closeSheet: closeSheet, products: PR, confirmText: confirmText, confirmLinkText: confirmLinkText, confirm: Confirm, store: Store, photos: PH, push: Push, pushRemindersFor: pushRemindersFor, state: state, persist: persist, route: route, buildICS: function () { return ICS.buildICS(state.orders); } };
 })();
