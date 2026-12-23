@@ -423,7 +423,7 @@
   // ---------- bulk orders: people list, totals, texts ----------
   var CONTACTS_OK = 'contacts' in navigator && 'ContactsManager' in window && navigator.contacts && typeof navigator.contacts.select === 'function';
   var peopleView = { id: null, filter: 'all', sort: 'name', q: '' };
-  function textOpts() { return { signature: state.settings.signature, payInfo: state.settings.payInfo }; }
+  function textOpts() { return { signature: state.settings.signature, bakerName: state.settings.bakerName, payInfo: state.settings.payInfo }; }
   function getPerson(o, pid) { return (o.people || []).find(function (p) { return p.id === pid; }); }
   function pid() { return 'pp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function bulkCardHTML(o) {
@@ -1345,6 +1345,7 @@
   function renderSettings() {
     renderNotifCard();
     $('#signatureInput').value = state.settings.signature || '';
+    $('#bakerNameInput').value = state.settings.bakerName === undefined ? 'Ashley Hall' : state.settings.bakerName;
     $('#payInfoInput').value = state.settings.payInfo || '';
     $('#priceLinkInText').checked = !!state.settings.priceLinkInText;
     renderVenmo();
@@ -1658,6 +1659,7 @@
       state.settings.priceLinkInText = e.target.checked; persistSettings();
       toast(!e.target.checked ? 'Price list link removed from texts' : (window.CakePrices && CakePrices.url() ? 'Confirmation texts will include your price list link' : 'Share your price list once first – then texts will include it'), 3500);
     };
+    $('#bakerNameInput').onchange = function (e) { state.settings.bakerName = e.target.value.trim(); e.target.value = state.settings.bakerName; persistSettings(); toast('Confirmation texts will start “Hi Sarah!' + PR.introText(textOpts()) + '”'); };
     $('#signatureInput').onchange = function (e) { state.settings.signature = e.target.value.trim(); persistSettings(); toast(state.settings.signature ? 'Texts will say “This is ' + state.settings.signature + '”' : 'Texts won’t include a name'); };
     $('#importJson').onchange = function (e) { if (e.target.files[0]) importJSON(e.target.files[0]); e.target.value = ''; };
     $('#wipeAll').onclick = function () {

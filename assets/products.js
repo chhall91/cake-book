@@ -86,11 +86,11 @@
     var L = [], t = typeOf(o);
     var first = String(o.name || '').trim().split(/\s+/)[0];
     var sig = String(opts.signature || '').trim();
-    L.push('Hi' + (first ? ' ' + first : '') + '!' + (sig ? ' This is ' + sig + '.' : '') + ' Here are the details for your order:');
+    L.push('Hi' + (first ? ' ' + first : '') + '!' + introText(opts) + ' Here are the details for your order:');
     L.push('');
     var head = productPhrase(o);
     if (isBulk(o)) {
-      L = [(o.organizer ? hello(o.organizer, sig) : 'Hi there!' + (sig ? ' This is ' + sig + '.' : '')) + ' Here are the details for the ' + (o.name ? o.name + ' ' : '') + 'bulk order:', ''].concat(bulkSummaryLines(o, opts.now));
+      L = [(o.organizer ? hello(o.organizer, sig, opts) : 'Hi there!' + introText(opts)) + ' Here are the details for the ' + (o.name ? o.name + ' ' : '') + 'bulk order:', ''].concat(bulkSummaryLines(o, opts.now));
       if (o.allergies) L.push('Allergies / dietary: ' + o.allergies);
       L.push('');
       var bw = whenText(o, opts.now);
@@ -152,7 +152,7 @@
   function combinedSummaryText(list, opts) {
     opts = opts || {};
     var o0 = list[0], first = String(o0.name || '').trim().split(/\s+/)[0], sig = String(opts.signature || '').trim();
-    var L = ['Hi' + (first ? ' ' + first : '') + '!' + (sig ? ' This is ' + sig + '.' : '') + ' Here are the details for your order (' + list.length + ' items):', ''];
+    var L = ['Hi' + (first ? ' ' + first : '') + '!' + introText(opts) + ' Here are the details for your order (' + list.length + ' items):', ''];
     var sameWhen = list.every(function (o) { return whenKey(o) === whenKey(o0); });
     var total = 0, priced = 0, dep = 0, allPaid = true, bal = 0;
     list.forEach(function (o, i) {
@@ -200,7 +200,7 @@
   /** Fingerprint of what the customer confirmed (status/payment changes don't count as a change). */
   function confirmSig(o) {
     var x = {}; for (var k in o) x[k] = o[k];
-    x.status = ''; return summaryText(x, { now: new Date(2000, 0, 1) });
+    x.status = ''; return summaryText(x, { now: new Date(2000, 0, 1), bakerName: '' });   // v12.1: greeting wording is not part of the fingerprint
   }
   /** sms: link. iPhone (iOS 8+) needs "&body=", everything else uses the RFC 5724 "?body=". */
   function smsLink(phone, body, ios) {
@@ -259,9 +259,23 @@
   }
   function dz(n) { n = +n || 0; return n === 0.5 ? '½ dozen' : (n % 1 === 0.5 ? Math.floor(n) + '½' : num(n)) + ' dozen'; }
   function shortProduct(o) { return typeOf(o) === 'cupcakes' ? 'cupcakes' : 'oatmeal cream pies'; }
-  function hello(name, sig) {
+  /** v12.1: "This is Ashley Hall with Milk and Honey." baker = opts.bakerName (undefined -> default "Ashley Hall"); business = signature.
+   *  Falls back to just the business when the baker name is cleared, just the baker when there is no business, and '' when neither.
+   *  If the business already contains the baker's name, it is not repeated. */
+  var DEFAULT_BAKER = 'Ashley Hall';
+  function introText(opts) {
+    opts = opts || {};
+    var biz = String(opts.signature || '').trim().replace(/\.+$/, '');
+    var baker = String(opts.bakerName === undefined || opts.bakerName === null ? DEFAULT_BAKER : opts.bakerName).trim();
+    var norm = function (x) { return x.toLowerCase().replace(/\s+/g, ' '); };
+    if (baker && biz && norm(biz).indexOf(norm(baker)) >= 0) baker = '';
+    if (baker && biz) return ' This is ' + baker + ' with ' + biz + '.';
+    if (baker || biz) return ' This is ' + (baker || biz) + '.';
+    return '';
+  }
+  function hello(name, sig, opts) {
     var first = String(name || '').trim().split(/\s+/)[0];
-    return 'Hi' + (first ? ' ' + first : '') + '!' + (String(sig || '').trim() ? ' This is ' + String(sig).trim() + '.' : '');
+    return 'Hi' + (first ? ' ' + first : '') + '!' + introText(Object.assign({ signature: sig }, opts || {}));
   }
   function whenText(o, now) { return o.dueDate ? longDate(o.dueDate, now) + (o.dueTime ? ' at ' + timeText(o.dueTime) : '') : ''; }
   function placeText(o) { var a = String(o.address || '').trim().replace(/\s*\n\s*/g, ', '); return a ? ' at ' + a : ''; }
@@ -274,7 +288,7 @@
     var pay = String(opts.payInfo || '').trim();
     var dueLine = due ? (m.state === 'partial' ? 'Still due: ' : 'Amount due: ') + money(due) + '.' + (pay ? ' You can pay with ' + pay + '.' : '') : (p.paid ? 'You’re all paid – thank you!' : '');
     var when = whenText(o, opts.now), deliv = o.fulfillment === 'delivery';
-    var L = [hello(p.name, opts.signature)];
+    var L = [hello(p.name, opts.signature, opts)];
     if (kind === 'unpaid') {
       L.push('Friendly reminder about your ' + what + ': ' + (due ? 'the amount due is ' + money(due) + '.' : 'payment is still open.') + (pay ? ' You can pay with ' + pay + '.' : ''));
       if (when) L.push((deliv ? 'Delivery' : 'Pickup') + ' is ' + when + placeText(o) + '.');
@@ -338,6 +352,6 @@
   var api = { PAY_METHODS: PAY_METHODS, isBulk: isBulk, personOwed: personOwed, personMoney: personMoney, personFlavor: personFlavor, defaultFlavor: defaultFlavor,
     bulkTotals: bulkTotals, bulkTitle: bulkTitle, personText: personText, bulkShareText: bulkShareText, bulkCSV: bulkCSV, sortedPeople: sortedPeople, priceText: priceText, dz: dz, money: money,
     TYPES: TYPES, ORDER: ORDER, typeOf: typeOf, info: info, qtyText: qtyText, pieces: pieces, productPhrase: productPhrase,
-    cardDesc: cardDesc, specRows: specRows, wrappedText: wrappedText, summaryText: summaryText, combinedSummaryText: combinedSummaryText, combinedPageSummary: combinedPageSummary, nameKey: nameKey, confirmSig: confirmSig, smsLink: smsLink };
+    cardDesc: cardDesc, specRows: specRows, wrappedText: wrappedText, introText: introText, summaryText: summaryText, combinedSummaryText: combinedSummaryText, combinedPageSummary: combinedPageSummary, nameKey: nameKey, confirmSig: confirmSig, smsLink: smsLink };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CakeProducts = api;
 })(this);

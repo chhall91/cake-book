@@ -89,12 +89,14 @@
       </div>
       <div class="card">
         <h3>💬 Confirmation texts</h3>
-        <label class="field-label" for="signatureInput">Your name or bakery name (optional)</label>
+        <label class="field-label" for="bakerNameInput">Your name (optional)</label>
+        <input type="text" id="bakerNameInput" class="text-input" placeholder="e.g. Ashley Hall" autocapitalize="words" maxlength="60">
+        <label class="field-label" for="signatureInput">Your business or bakery name (optional)</label>
         <input type="text" id="signatureInput" class="text-input" placeholder="e.g. Kim’s Cakes" autocapitalize="words" maxlength="60">
         <label class="field-label" for="payInfoInput">How people can pay (optional)</label>
         <input type="text" id="payInfoInput" class="text-input" placeholder="e.g. Venmo @KimsCakes or cash" maxlength="100">
         <label class="toggle-row"><input type="checkbox" id="priceLinkInText"> Add my price list link to confirmation texts</label>
-        <p class="muted small">Each order has a <b>Text for confirmation</b> button. It opens Messages with the order details already typed out, starting “Hi Sarah! This is <i>your name</i>.” You just tap send. When money is still owed, texts add “You can pay with …”.</p>
+        <p class="muted small">Each order has a <b>Text for confirmation</b> button. It opens Messages with the order details already typed out, starting “Hi Sarah! This is <i>your name</i> with <i>your business</i>.” You just tap send. When money is still owed, texts add “You can pay with …”.</p>
       </div>
       <div class="card">
         <h3>📅 Calendar</h3>
