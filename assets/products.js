@@ -130,6 +130,73 @@
     L.push('Please reply YES to confirm everything looks right, or let me know any changes. Thank you!');
     return L.join('\n');
   }
+  // ---------- v12: several orders for the same customer in ONE confirmation ----------
+  function detailLines(o) {
+    var t = typeOf(o), L = [];
+    var spec = [o.size, o.tiers > 1 ? o.tiers + ' tiers' : '', o.shape, o.servings ? 'serves ' + o.servings : ''].filter(Boolean).join(', ');
+    L.push(productPhrase(o) + (t === 'cake' && spec ? ' – ' + spec : ''));
+    specRows(o).forEach(function (r) { if (r[0] === 'Quantity' || r[0] === 'Size') return; L.push(r[0] + ': ' + r[1]); });
+    if (o.allergies) L.push('Allergies / dietary: ' + o.allergies);
+    return L;
+  }
+  function whenKey(o) { return (o.fulfillment === 'delivery' ? 'delivery' : 'pickup') + '|' + (o.dueDate || '') + '|' + (o.dueTime || '') + '|' + (o.fulfillment === 'delivery' ? String(o.address || '').trim().replace(/\s*\n\s*/g, ', ') : ''); }
+  function whenLine(o, now) {
+    var when = o.dueDate ? longDate(o.dueDate, now) + (o.dueTime ? ' at ' + timeText(o.dueTime) : '') : '';
+    if (o.fulfillment === 'delivery') { var a = String(o.address || '').trim().replace(/\s*\n\s*/g, ', '); return 'Delivery' + (when ? ': ' + when : '') + (a ? ' – ' + a : ''); }
+    return 'Pickup' + (when ? ': ' + when : '');
+  }
+  function num2(v) { return has(v) && !isNaN(+v) ? +v : null; }
+  /** Grouping key for a customer name: case-insensitive, trimmed, spaces collapsed. */
+  function nameKey(n) { return String(n || '').trim().replace(/\s+/g, ' ').toLowerCase(); }
+  /** One confirmation text for several orders of the same customer. Per-item pickup only when pickups differ. */
+  function combinedSummaryText(list, opts) {
+    opts = opts || {};
+    var o0 = list[0], first = String(o0.name || '').trim().split(/\s+/)[0], sig = String(opts.signature || '').trim();
+    var L = ['Hi' + (first ? ' ' + first : '') + '!' + (sig ? ' This is ' + sig + '.' : '') + ' Here are the details for your order (' + list.length + ' items):', ''];
+    var sameWhen = list.every(function (o) { return whenKey(o) === whenKey(o0); });
+    var total = 0, priced = 0, dep = 0, allPaid = true, bal = 0;
+    list.forEach(function (o, i) {
+      var d = detailLines(o), price = num2(o.price);
+      L.push((i + 1) + ') ' + d[0]);
+      d.slice(1).forEach(function (x) { L.push('   ' + x); });
+      if (!sameWhen) L.push('   ' + whenLine(o, opts.now));
+      if (price !== null) { L.push('   Price: ' + money(price) + (o.status === 'Paid' ? ' (paid)' : num2(o.deposit) > 0 ? ' (deposit paid ' + money(o.deposit) + ')' : '')); total += price; priced++; }
+      dep += num2(o.deposit) || 0;
+      if (o.status !== 'Paid') { allPaid = false; if (price !== null) bal += Math.max(price - (num2(o.deposit) || 0), 0); }
+      L.push('');
+    });
+    if (sameWhen) { L.push(whenLine(o0, opts.now)); L.push(''); }
+    var m = [];
+    if (priced) m.push('Total: ' + money(total) + (priced < list.length ? ' (plus ' + (list.length - priced) + ' item' + (list.length - priced === 1 ? '' : 's') + ' with no price yet)' : ''));
+    if (dep > 0) m.push('Deposit paid: ' + money(dep));
+    if (allPaid && priced) m.push('Paid in full – thank you!');
+    else if (priced && dep > 0) m.push('Balance due: ' + money(bal));
+    if (!allPaid && priced && bal > 0 && String(opts.payInfo || '').trim()) m.push('You can pay with ' + String(opts.payInfo).trim() + '.');
+    if (m.length) { L = L.concat(m); L.push(''); }
+    L.push('Please reply YES to confirm everything looks right, or let me know any changes. Thank you!');
+    return L.join('\n');
+  }
+  /** Customer-page summary for a combined confirmation, packed so the current Worker shows every item
+   *  (it keeps at most 14 detail lines / 240 chars each, one product title, one When and one Price). */
+  function combinedPageSummary(list, text, opts) {
+    var o0 = list[0], lines = text.split('\n');
+    var out = { name: o0.name || '', baker: String((opts || {}).signature || '').trim(), product: 'Your order (' + list.length + ' items)', details: [], when: '', price: '' };
+    var blocks = [], cur = null, tails = [];
+    lines.slice(2).forEach(function (l) {
+      if (/^\d+\) /.test(l)) { cur = [l]; blocks.push(cur); return; }
+      if (cur && /^ {3}/.test(l)) { cur.push(l.trim()); return; }
+      cur = null;
+      var m;
+      if ((m = /^(Pickup|Delivery)(?::| is) (.*?)$/.exec(l)) && !out.when) { out.when = m[1] + ': ' + m[2]; return; }
+      if (/^Total: /.test(l) && !out.price) { out.price = l.slice(7); return; }
+      if (/^(Deposit paid|Balance due|Paid in full|You can pay)/.test(l)) tails.push(l);
+    });
+    var packed = blocks.map(function (b) { var s = b.join(' · '); return s.length > 240 ? s.slice(0, 237) + '…' : s; });
+    while (packed.length + tails.length > 14 && packed.length > 1) packed.splice(0, 2, (packed[0] + ' ‖ ' + packed[1]).slice(0, 240));
+    out.details = packed.concat(tails).slice(0, 14);
+    return out;
+  }
+
   /** Fingerprint of what the customer confirmed (status/payment changes don't count as a change). */
   function confirmSig(o) {
     var x = {}; for (var k in o) x[k] = o[k];
@@ -271,6 +338,6 @@
   var api = { PAY_METHODS: PAY_METHODS, isBulk: isBulk, personOwed: personOwed, personMoney: personMoney, personFlavor: personFlavor, defaultFlavor: defaultFlavor,
     bulkTotals: bulkTotals, bulkTitle: bulkTitle, personText: personText, bulkShareText: bulkShareText, bulkCSV: bulkCSV, sortedPeople: sortedPeople, priceText: priceText, dz: dz, money: money,
     TYPES: TYPES, ORDER: ORDER, typeOf: typeOf, info: info, qtyText: qtyText, pieces: pieces, productPhrase: productPhrase,
-    cardDesc: cardDesc, specRows: specRows, wrappedText: wrappedText, summaryText: summaryText, confirmSig: confirmSig, smsLink: smsLink };
+    cardDesc: cardDesc, specRows: specRows, wrappedText: wrappedText, summaryText: summaryText, combinedSummaryText: combinedSummaryText, combinedPageSummary: combinedPageSummary, nameKey: nameKey, confirmSig: confirmSig, smsLink: smsLink };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CakeProducts = api;
 })(this);

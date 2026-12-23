@@ -459,3 +459,7 @@ body.page-open #page-detail:not([hidden]) ~ .undo-bar, body.page-open .undo-bar.
 .venmo-qr.none { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11px; color: var(--choc-soft); padding: 6px; }
 .btn.invoice-send { margin-top: 12px; }
 .person .p-actions > .p-text { flex: 0 0 42px; padding: 4px; } .person .p-actions > .p-pay, .person .p-actions > .p-pick { padding: 4px 6px; font-size: 13.5px; }
+
+/* v12: combined confirmation note */
+.combine-note { display: inline-block; margin: 2px 0 4px; padding: 6px 11px; border-radius: 12px; background: #EDE7FB; color: #4B3196; font-weight: 700; font-size: 14px; }
+.combine-sub { margin: 0 0 8px; }

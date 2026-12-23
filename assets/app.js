@@ -732,7 +732,33 @@
     }
     return '<div class="card product-card"><h3>' + (PR.isBulk(o) ? PR.info(o).emoji + ' Bulk ' + PR.info(o).label.toLowerCase() : PR.info(o).detail) + '</h3>' + msg + '<dl class="kv">' + rows + '</dl></div>';
   }
-  function confirmText(o) { return PR.summaryText(o, { signature: state.settings.signature, payInfo: state.settings.payInfo }); }
+  // ---------- v12: combine every active order booked under the same customer name into ONE confirmation ----------
+  function digits(p) { return String(p || '').replace(/\D/g, '').slice(-10); }
+  /** Active = not a bulk order, not cancelled / picked up, and not past its due date (upcoming paid orders still count). */
+  function combinable(o) {
+    if (!o || PR.isBulk(o) || !PR.nameKey(o.name)) return false;
+    if (o.archived || o.status === 'Cancelled' || o.status === 'Delivered/Picked up' || (o.status === 'Paid' && isPast(o))) return false;
+    return !isPast(o);
+  }
+  /** [o, ...other active orders for the same customer], or [o] when nothing combines. */
+  function confirmGroup(o) {
+    if (!combinable(o)) return [o];
+    var k = PR.nameKey(o.name), ph = digits(o.phone);
+    var others = state.orders.filter(function (x) {
+      if (x.id === o.id || !combinable(x) || PR.nameKey(x.name) !== k) return false;
+      var xp = digits(x.phone);
+      return !(ph && xp && ph !== xp);   // same name but two different phone numbers = different people
+    });
+    if (!others.length) return [o];
+    others.sort(function (a, b) { return String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999')) || (a.createdAt || 0) - (b.createdAt || 0); });
+    return [o].concat(others);
+  }
+  function groupLabel(o) { var t = PR.typeOf(o); return t === 'cake' ? 'Cake' : PR.TYPES[t].plural; }
+  function confirmGroupIds(o) { return confirmGroup(o).map(function (x) { return x.id; }); }
+  function confirmText(o) {
+    var g = confirmGroup(o);
+    return g.length > 1 ? PR.combinedSummaryText(g, textOpts()) : PR.summaryText(o, textOpts());
+  }
   // v9: same text plus the customer's confirm link (falls back to the plain text when offline / Worker unavailable)
   function priceTail() {
     var u = state.settings.priceLinkInText && window.CakePrices && CakePrices.url();
@@ -801,10 +827,36 @@
     if (!out.product) out.product = PR.info(o).label || 'Your order';
     return out;
   }
+  function latestDue(g) { return g.map(function (x) { return x.dueDate || ''; }).sort().pop() || ''; }
+  function confirmPageSummary(o) { var g = confirmGroup(o), txt = confirmText(o); return withVenmo(g.length > 1 ? PR.combinedPageSummary(g, txt, textOpts()) : pageSummary(o, txt), g); }
+  // v12: the confirmation page gets her Venmo handle + the amount still due, so it can show a "Pay with Venmo" button
+  function withVenmo(sm, g, person) {
+    var h = venmoHandle(); if (!h) return sm;
+    var amt = 0, known = false;
+    if (person) { var m = PR.personMoney(g[0], person); if (m.owed !== null) { known = true; amt = m.outstanding; } }
+    else g.forEach(function (x) { if (x.price !== '' && x.price != null && !isNaN(x.price)) { known = true; if (x.status !== 'Paid') amt += Math.max(+x.price - (+x.deposit || 0), 0); } });
+    sm.venmo = h; sm.venmoAmount = known && amt > 0.004 ? Math.round(amt * 100) / 100 : null;
+    sm.venmoNote = ((person ? PR.info(g[0]).label : sm.product) + ' – ' + (person ? person.name || '' : sm.name || '')).slice(0, 60);
+    return sm;
+  }
+  function combineNoteHTML(o) {
+    var g = confirmGroup(o);
+    if (g.length < 2) return '';
+    return '<p class="combine-note" data-combine-note>🔗 Combining ' + g.length + ' items for ' + esc(String(o.name || '').trim()) + ': ' + esc(g.map(groupLabel).join(', ')) + '</p>' +
+      '<p class="muted small combine-sub">The confirmation text and link list all ' + g.length + ', with one combined total. When they confirm or ask for a change, every one of these orders updates.</p>';
+  }
   function applyConfirmResponses(list) {
     var touched = {}, msgs = [];
+    var jobs = [];
     list.forEach(function (r) {
       var o = getOrder(r.orderId); if (!o) return;
+      // v12: a combined confirmation lists every order it covered (members); fall back to the group saved when the text was sent
+      var mem = Array.isArray(r.members) && r.members.length > 1 ? r.members : (!r.personId && Array.isArray(o.confirmGroup) && o.confirmGroup.indexOf(o.id) >= 0 ? o.confirmGroup : null);
+      if (r.personId || !mem) { jobs.push({ r: r, o: o }); return; }
+      mem.forEach(function (id) { var m = getOrder(id); if (m && !PR.isBulk(m)) jobs.push({ r: r, o: m }); });
+    });
+    jobs.forEach(function (j) {
+      var r = j.r, o = j.o;
       var target = r.personId ? getPerson(o, r.personId) : o; if (!target) return;
       var who = String((r.personId ? target.name : o.name) || 'Customer').trim().split(/\s+/)[0];
       if (r.status === 'confirmed') {
@@ -824,6 +876,7 @@
     var h = location.hash.split('/');
     if (h[1] === 'order' && touched[h[2]]) { var pg = $('#page-detail'), y = pg.scrollTop; renderDetail(h[2]); pg.scrollTop = y; }
     else if (!$('#view-upcoming').hidden) renderUpcoming();
+    msgs = msgs.filter(function (m, i) { return msgs.indexOf(m) === i; });   // v12: combined answers arrive once per order
     toast(msgs.join(' · '), 4000);
   }
   function confirmCardHTML(o) {
@@ -835,7 +888,7 @@
       : c === 'changed' ? '✏️ You changed this order after the customer confirmed (' + esc(when(o.customerConfirmedAt)) + '). Text them the new details.'
       : c === 'sent' ? '💬 Confirmation text opened ' + esc(when(o.confirmSentAt)) + ' – waiting for their reply.'
       : 'Text the customer a summary so they can check everything is right.';
-    return '<div class="card confirm-card' + (c === 'confirmed' ? ' is-confirmed' : c === 'change' ? ' is-change' : '') + '"><h3>💬 Customer confirmation</h3><p class="small confirm-line">' + line + '</p>' +
+    return '<div class="card confirm-card' + (c === 'confirmed' ? ' is-confirmed' : c === 'change' ? ' is-change' : '') + '"><h3>💬 Customer confirmation</h3>' + combineNoteHTML(o) + '<p class="small confirm-line">' + line + '</p>' +
       '<a class="btn block big confirm-send" href="' + esc(PR.smsLink(o.phone, confirmLinkText(o), IS_IOS)) + '" data-confirm-send="' + esc(o.id) + '">💬 Text for confirmation</a>' +
       '<button class="btn block ' + (c === 'confirmed' ? 'ok-btn' : 'secondary') + '" data-confirm-toggle="' + esc(o.id) + '" aria-pressed="' + (c === 'confirmed') + '">' +
       (c === 'confirmed' ? '✅ Customer confirmed (tap to undo)' : '👍 Mark customer confirmed') + '</button>' +
@@ -1481,7 +1534,7 @@
         if ((el = t.closest('[data-person-text]'))) { var ptx = getPerson(bo, el.dataset.personText); if (ptx) {
           if (ptx.phone) el.setAttribute('href', PR.smsLink(ptx.phone, personLinkText(bo, ptx), IS_IOS));   // v10.6: build the text (with its link) at tap time
           ptx.textedAt = Date.now(); delete ptx.changeRequest; bo.updatedAt = Date.now(); persist();
-          if (/\/c\//.test(decodeURIComponent(el.getAttribute('href')))) Confirm.sent(bo.id, ptx.id, pageSummary(bo, PR.personText(bo, ptx, textOpts()), ptx), bo.dueDate);
+          if (/\/c\//.test(decodeURIComponent(el.getAttribute('href')))) Confirm.sent(bo.id, ptx.id, withVenmo(pageSummary(bo, PR.personText(bo, ptx, textOpts()), ptx), [bo], ptx), bo.dueDate);
         } return; }
         if ((el = t.closest('[data-person-invoice]'))) { var pin = getPerson(bo, el.dataset.personInvoice); if (pin) {
           var it = invoiceText(bo, pin); el.setAttribute('href', PR.smsLink(pin.phone, it.text, IS_IOS));
@@ -1513,8 +1566,13 @@
         var cs = getOrder(el.dataset.confirmSend); if (!cs) return;
         if (confirmState(cs) === 'changed' || confirmState(cs) === 'change') { delete cs.customerConfirmedAt; delete cs.confirmedSig; delete cs.changeRequest; }
         el.setAttribute('href', PR.smsLink(cs.phone, confirmLinkText(cs), IS_IOS));   // v10.6: never send a text rendered before the link was ready
-        if (Confirm.linkFor(cs.id, '') && /\/c\//.test(decodeURIComponent(el.getAttribute('href')))) Confirm.sent(cs.id, '', pageSummary(cs, confirmText(cs)), cs.dueDate);
-        cs.confirmSentAt = Date.now(); cs.updatedAt = Date.now(); persist();
+        var grp = confirmGroup(cs);
+        if (Confirm.linkFor(cs.id, '') && /\/c\//.test(decodeURIComponent(el.getAttribute('href')))) Confirm.sent(cs.id, '', confirmPageSummary(cs), latestDue(grp), grp.map(function (y) { return y.id; }));
+        grp.forEach(function (x) {
+          if (x !== cs && (confirmState(x) === 'changed' || confirmState(x) === 'change')) { delete x.customerConfirmedAt; delete x.confirmedSig; delete x.changeRequest; }
+          x.confirmSentAt = Date.now(); x.confirmGroup = grp.length > 1 ? grp.map(function (y) { return y.id; }) : undefined; if (grp.length < 2) delete x.confirmGroup; x.updatedAt = Date.now();
+        });
+        persist();
         setTimeout(function () { if (location.hash === '#/order/' + cs.id) { var y = $('#page-detail').scrollTop; renderDetail(cs.id); $('#page-detail').scrollTop = y; } }, 600);
         return;
       }
@@ -1526,13 +1584,23 @@
           ct.customerConfirmedAt = Date.now(); ct.confirmedSig = PR.confirmSig(ct); delete ct.changeRequest; delete ct.confirmedVia; msg = 'Customer confirmed ✅';
           if (ct.status === 'Inquiry') { ct.status = 'Confirmed'; msg += ' · Status: Confirmed'; Push.markDirty(ct.id); }
         }
-        ct.updatedAt = Date.now(); persist();
+        ct.updatedAt = Date.now();
+        if (confirmGroup(ct).length > 1 || ct.confirmGroup) {
+          var undo = /not confirmed/.test(msg);
+          confirmGroup(ct).forEach(function (x) {
+            if (x === ct) return;
+            if (undo) { delete x.customerConfirmedAt; delete x.confirmedSig; delete x.confirmedVia; }
+            else { x.customerConfirmedAt = ct.customerConfirmedAt; x.confirmedSig = PR.confirmSig(x); delete x.changeRequest; delete x.confirmedVia; if (x.status === 'Inquiry') { x.status = 'Confirmed'; Push.markDirty(x.id); } }
+            x.updatedAt = Date.now();
+          });
+        }
+        persist();
         var y2 = $('#page-detail').scrollTop; renderDetail(ct.id); $('#page-detail').scrollTop = y2; toast(msg); return;
       }
       if ((el = t.closest('[data-copy-summary]'))) {
         e.preventDefault(); var cc = getOrder(el.dataset.copySummary); if (!cc) return;
         var txt = confirmLinkText(cc);
-        if (/\/c\//.test(txt)) Confirm.sent(cc.id, '', pageSummary(cc, confirmText(cc)), cc.dueDate);
+        if (/\/c\//.test(txt)) Confirm.sent(cc.id, '', confirmPageSummary(cc), latestDue(confirmGroup(cc)), confirmGroupIds(cc));
         (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { toast('Message copied – paste it into Messages'); }, function () { toast('Could not copy – press and hold the text to select it'); });
         return;
       }

@@ -52,10 +52,11 @@
     return apiBase() + '/c/' + t.token;
   }
   /** Called when the confirmation text is sent: uploads the summary for that link (keepalive, retried later if it fails). */
-  function sent(orderId, personId, summary, dueDate) {
+  function sent(orderId, personId, summary, dueDate, members) {
     var t = tokens[key(orderId, personId)];
     if (!t) return Promise.resolve();
     var body = { token: t.token, orderId: orderId, personId: personId || '', summary: summary, dueDate: dueDate || '' };
+    if (!personId && Array.isArray(members) && members.length > 1) body.members = members.slice(0, 20);   // v12: combined confirmation
     t.sentAt = Date.now();
     return req('POST', '/links', body, true).then(function () { t.registered = true; return save(); }, function (e) {
       if (e.status && e.status >= 400 && e.status < 500 && e.status !== 429) { console.warn('confirm link rejected', e.message); return save(); }
